@@ -1,4 +1,4 @@
-// File: C:\Users\Lenovo\Downloads\Bengkel_motor\app\layout.tsx
+// File: C:\motofixpro\Bengkel_motor\app\layout.tsx
 import * as entry from '../../../app/layout.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 

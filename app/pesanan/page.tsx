@@ -1,373 +1,313 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  CalendarCheck,
-  Clock,
-  Wrench,
-  Bike,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  Phone,
-  MessageCircle,
   ArrowRight,
-  Sparkles,
+  Bike,
+  CalendarCheck,
+  CheckCircle2,
+  Clock,
+  MessageCircle,
   RefreshCw,
+  Sparkles,
+  Wrench,
+  XCircle,
 } from "lucide-react";
-import { getCurrentUser, hasValidSession } from "@/lib/auth";
-import { getBookings, BookingData } from "@/lib/bookings";
+import { getCurrentUser, type UserProfile } from "@/lib/auth";
+import {
+  loadBookings,
+  type BookingData,
+  type BookingStatus,
+} from "@/lib/bookings";
+
+const filters: Array<BookingStatus | "Semua"> = [
+  "Semua",
+  "Menunggu",
+  "Diproses",
+  "Dikonfirmasi",
+  "Selesai",
+  "Dibatalkan",
+];
 
 export default function PesananPage() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [bookings, setBookings] = useState<BookingData[]>([]);
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [selectedFilter, setSelectedFilter] = useState("Semua");
+  const [selectedFilter, setSelectedFilter] = useState<BookingStatus | "Semua">(
+    "Semua",
+  );
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  function refresh() {
-    const user = getCurrentUser();
-    setCurrentUser(user);
-    const allBookings = getBookings();
-
-    // Filter bookings belonging to current user or recent bookings
-    if (user?.username) {
-      const userBookings = allBookings.filter(
-        (b) =>
-          b.username?.toLowerCase() === user.username.toLowerCase() ||
-          b.name.toLowerCase() === user.username.toLowerCase()
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
+    setError("");
+    try {
+      const profile = await getCurrentUser();
+      if (!profile) {
+        router.replace("/login?next=%2Fpesanan");
+        return;
+      }
+      setCurrentUser(profile);
+      // Supabase RLS scopes this query to the signed-in customer. Never fall
+      // back to showing every customer's bookings when the current user has none.
+      setBookings(await loadBookings());
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Riwayat booking gagal dimuat.",
       );
-      // If user has specific bookings, show them; otherwise show all for demo
-      setBookings(userBookings.length > 0 ? userBookings : allBookings);
-    } else {
-      setBookings(allBookings);
+    } finally {
+      setIsLoading(false);
     }
-  }
+  }, [router]);
 
   useEffect(() => {
-    refresh();
-
-    function handleUpdate() {
-      refresh();
-    }
-
-    window.addEventListener("motofix_notification_updated", handleUpdate);
-    window.addEventListener("storage", handleUpdate);
-
-    return () => {
-      window.removeEventListener("motofix_notification_updated", handleUpdate);
-      window.removeEventListener("storage", handleUpdate);
+    void refresh();
+    const handleUpdate = () => {
+      void refresh();
     };
-  }, []);
+    window.addEventListener("motofix_notification_updated", handleUpdate);
+    return () =>
+      window.removeEventListener("motofix_notification_updated", handleUpdate);
+  }, [refresh]);
 
-  const filtered = bookings.filter((b) => {
-    if (selectedFilter === "Semua") return true;
-    return b.status === selectedFilter;
-  });
+  const visibleBookings = useMemo(
+    () =>
+      bookings.filter(
+        (booking) =>
+          selectedFilter === "Semua" || booking.status === selectedFilter,
+      ),
+    [bookings, selectedFilter],
+  );
 
-  function getStepIndex(status: BookingData["status"]): number {
-    switch (status) {
-      case "Menunggu":
-        return 1;
-      case "Dikonfirmasi":
-      case "Diproses":
-        return 2;
-      case "Selesai":
-        return 3;
-      case "Dibatalkan":
-        return -1;
-      default:
-        return 1;
-    }
+  function progressStep(status: BookingStatus) {
+    if (status === "Dibatalkan") return -1;
+    if (status === "Selesai") return 3;
+    if (status === "Diproses" || status === "Dikonfirmasi") return 2;
+    return 1;
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 pt-28 pb-20 lg:pt-36 lg:pb-28">
+    <main className="min-h-screen bg-slate-50 px-4 pb-16 pt-28 lg:pt-36">
       <div className="container-custom">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+        <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-100 text-blue-700 text-xs font-bold mb-3">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              Status Booking &amp; Servis
+            <span className="inline-flex items-center gap-2 rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
+              <Sparkles className="h-4 w-4" />
+              AREA PELANGGAN
             </span>
-            <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-slate-900">
-              Riwayat Pesanan &amp; Notifikasi
+            <h1 className="mt-3 text-3xl font-black text-slate-900 sm:text-4xl">
+              Booking &amp; Servis Saya
             </h1>
-            <p className="text-sm text-slate-600 mt-1 max-w-xl">
-              Lihat status pengerjaan ganti ban atau servis motor Anda secara langsung. Setiap perubahan oleh admin akan otomatis diperbarui di sini.
+            <p className="mt-2 text-sm text-slate-600">
+              {currentUser
+                ? `Halo, ${currentUser.username}. Pantau semua pesanan yang terhubung ke akun Anda.`
+                : "Pantau status booking servis motor Anda."}
             </p>
           </div>
-
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap gap-2">
             <button
-              onClick={refresh}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold shadow-sm hover:bg-slate-50 transition-all"
+              type="button"
+              onClick={() => void refresh()}
+              disabled={isLoading}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm disabled:opacity-60"
             >
-              <RefreshCw className="w-4 h-4 text-blue-600" />
-              Segarkan Status
+              <RefreshCw
+                className={`h-4 w-4 text-blue-600 ${isLoading ? "animate-spin" : ""}`}
+              />
+              Segarkan
             </button>
             <Link
               href="/#kontak"
-              className="btn-primary !py-2.5 !text-xs shadow-md shadow-blue-600/20"
+              className="btn-primary justify-center !py-2.5 !text-sm"
             >
-              + Buat Booking Baru
+              Booking Baru
             </Link>
           </div>
         </div>
 
-        {/* Filter Pills */}
-        <div className="flex flex-wrap items-center gap-2 mb-8">
-          {["Semua", "Menunggu", "Diproses", "Dikonfirmasi", "Selesai", "Dibatalkan"].map(
-            (status) => (
-              <button
-                key={status}
-                onClick={() => setSelectedFilter(status)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                  selectedFilter === status
-                    ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                    : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
-                }`}
-              >
-                {status}
-              </button>
-            )
-          )}
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="mb-6 flex gap-2 overflow-x-auto pb-2">
+          {filters.map((filter) => (
+            <button
+              key={filter}
+              type="button"
+              onClick={() => setSelectedFilter(filter)}
+              className={`shrink-0 rounded-xl px-4 py-2 text-xs font-bold ${selectedFilter === filter ? "bg-blue-600 text-white shadow-md" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"}`}
+            >
+              {filter}
+            </button>
+          ))}
         </div>
 
-        {/* Bookings List */}
-        {filtered.length === 0 ? (
-          <div className="card p-12 text-center bg-white border border-slate-200 shadow-sm max-w-lg mx-auto">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-              <CalendarCheck className="w-8 h-8" />
-            </div>
-            <h3 className="text-xl font-bold text-slate-900 mb-2">
-              Belum Ada Pesanan Booking
-            </h3>
-            <p className="text-sm text-slate-600 mb-6">
-              Anda belum memiliki jadwal booking dengan status "{selectedFilter}". Silakan buat pesanan servis atau ganti ban sekarang.
+        {isLoading && bookings.length === 0 ? (
+          <div className="card p-12 text-center text-sm text-slate-500">
+            Memuat booking Anda dari Supabase...
+          </div>
+        ) : visibleBookings.length === 0 ? (
+          <div className="card mx-auto max-w-xl p-10 text-center">
+            <CalendarCheck className="mx-auto mb-4 h-12 w-12 text-blue-300" />
+            <h2 className="text-xl font-bold text-slate-900">
+              {bookings.length
+                ? "Tidak ada booking pada filter ini"
+                : "Belum ada booking"}
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              {bookings.length
+                ? "Pilih status lain untuk melihat pesanan Anda."
+                : "Booking yang Anda buat akan muncul di halaman ini setelah berhasil disimpan."}
             </p>
-            <Link href="/#kontak" className="btn-primary justify-center">
-              Pesan Servis Motor Sekarang
-              <ArrowRight className="w-4 h-4" />
+            <Link
+              href="/#kontak"
+              className="btn-primary mt-5 inline-flex justify-center"
+            >
+              Buat Booking <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
         ) : (
-          <div className="space-y-6">
-            {filtered.map((item) => {
-              const step = getStepIndex(item.status);
-              const isCancelled = item.status === "Dibatalkan";
-
+          <div className="space-y-5">
+            {visibleBookings.map((booking) => {
+              const step = progressStep(booking.status);
               return (
-                <div
-                  key={item.id}
-                  className="card p-6 md:p-8 bg-white border border-slate-200 shadow-sm hover:shadow-md transition-shadow"
+                <article
+                  key={booking.id}
+                  className="card border border-slate-200 bg-white p-5 shadow-sm sm:p-7"
                 >
-                  {/* Top Bar: ID, Status, Timestamp */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-100">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-mono text-xs font-bold px-3 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
-                        {item.id}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        Dibuat: {item.createdAt}
-                      </span>
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                      <p className="font-mono text-xs font-bold text-blue-700">
+                        {booking.id}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Dibuat: {booking.createdAt}
+                      </p>
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-xs font-bold px-3 py-1 rounded-full border flex items-center gap-1.5 ${
-                          item.status === "Selesai"
-                            ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                            : item.status === "Diproses"
-                            ? "bg-blue-100 text-blue-800 border-blue-300"
-                            : item.status === "Dikonfirmasi"
-                            ? "bg-indigo-100 text-indigo-800 border-indigo-300"
-                            : item.status === "Dibatalkan"
-                            ? "bg-red-100 text-red-800 border-red-300"
-                            : "bg-amber-100 text-amber-800 border-amber-300"
-                        }`}
-                      >
-                        {item.status === "Selesai" && <CheckCircle2 className="w-3.5 h-3.5" />}
-                        {item.status === "Diproses" && <Wrench className="w-3.5 h-3.5" />}
-                        {item.status === "Dikonfirmasi" && <CalendarCheck className="w-3.5 h-3.5" />}
-                        {item.status === "Dibatalkan" && <XCircle className="w-3.5 h-3.5" />}
-                        {item.status === "Menunggu" && <Clock className="w-3.5 h-3.5" />}
-                        {item.status}
-                      </span>
-                    </div>
+                    <span
+                      className={`rounded-full border px-3 py-1 text-xs font-bold ${booking.status === "Selesai" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : booking.status === "Dibatalkan" ? "border-red-200 bg-red-50 text-red-700" : booking.status === "Menunggu" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-indigo-200 bg-indigo-50 text-indigo-700"}`}
+                    >
+                      {booking.status}
+                    </span>
                   </div>
-
-                  {/* Visual Progress Steps (if not cancelled) */}
-                  {!isCancelled ? (
-                    <div className="py-6 border-b border-slate-100">
-                      <div className="relative">
-                        {/* Connecting Line */}
-                        <div className="absolute top-4 left-6 right-6 h-1 bg-slate-200 -z-0">
-                          <div
-                            className="h-full bg-blue-600 transition-all duration-500"
-                            style={{
-                              width:
-                                step === 1 ? "0%" : step === 2 ? "50%" : "100%",
-                            }}
-                          />
-                        </div>
-
-                        {/* Step Dots */}
-                        <div className="relative z-10 flex justify-between">
-                          {/* Step 1 */}
-                          <div className="flex flex-col items-center text-center max-w-[100px]">
+                  {step > 0 ? (
+                    <div className="relative my-6">
+                      <div className="absolute left-[12%] right-[12%] top-4 h-1 bg-slate-100">
+                        <div
+                          className="h-full bg-blue-600 transition-all"
+                          style={{
+                            width:
+                              step === 1 ? "0%" : step === 2 ? "50%" : "100%",
+                          }}
+                        />
+                      </div>
+                      <div className="relative flex justify-between">
+                        {["Menunggu", "Diproses", "Selesai"].map(
+                          (label, index) => (
                             <div
-                              className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs mb-2 transition-colors ${
-                                step >= 1
-                                  ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
-                                  : "bg-slate-200 text-slate-500"
-                              }`}
+                              key={label}
+                              className="z-10 flex w-24 flex-col items-center text-center"
                             >
-                              1
+                              <span
+                                className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${step >= index + 1 ? (index === 2 && step === 3 ? "bg-emerald-600 text-white" : "bg-blue-600 text-white") : "bg-slate-200 text-slate-500"}`}
+                              >
+                                {step >= index + 1 ? (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                ) : (
+                                  index + 1
+                                )}
+                              </span>
+                              <span className="mt-2 text-[11px] font-semibold text-slate-700">
+                                {label}
+                              </span>
                             </div>
-                            <span className="text-xs font-bold text-slate-800">
-                              Menunggu
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              Review Admin
-                            </span>
-                          </div>
-
-                          {/* Step 2 */}
-                          <div className="flex flex-col items-center text-center max-w-[120px]">
-                            <div
-                              className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs mb-2 transition-colors ${
-                                step >= 2
-                                  ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
-                                  : "bg-slate-200 text-slate-500"
-                              }`}
-                            >
-                              2
-                            </div>
-                            <span className="text-xs font-bold text-slate-800">
-                              Diproses
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              Jadwal / Pengerjaan
-                            </span>
-                          </div>
-
-                          {/* Step 3 */}
-                          <div className="flex flex-col items-center text-center max-w-[100px]">
-                            <div
-                              className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs mb-2 transition-colors ${
-                                step >= 3
-                                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"
-                                  : "bg-slate-200 text-slate-500"
-                              }`}
-                            >
-                              3
-                            </div>
-                            <span className="text-xs font-bold text-slate-800">
-                              Selesai
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              Siap Diambil
-                            </span>
-                          </div>
-                        </div>
+                          ),
+                        )}
                       </div>
                     </div>
                   ) : (
-                    <div className="my-5 p-4 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-3">
-                      <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                      <div>
-                        <h4 className="text-xs font-bold text-red-900">
-                          Booking Dibatalkan Oleh Admin
-                        </h4>
-                        <p className="text-xs text-red-700 mt-0.5">
-                          Pesanan booking ini telah dibatalkan. Jika ada kesalahan atau ingin menjadwalkan ulang, silakan hubungi kami via WhatsApp.
-                        </p>
-                      </div>
+                    <div className="my-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                      <XCircle className="h-5 w-5 shrink-0" />
+                      Booking ini dibatalkan. Hubungi bengkel jika ingin
+                      menjadwalkan ulang.
                     </div>
                   )}
-
-                  {/* Booking Details Grid */}
-                  <div className="pt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <p className="text-[11px] text-slate-500 font-semibold mb-1">
-                        Kendaraan Motor
-                      </p>
-                      <p className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                        <Bike className="w-4 h-4 text-blue-600 shrink-0" />
-                        {item.motorcycle}
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">Kendaraan</p>
+                      <p className="mt-1 flex items-center gap-2 text-sm font-bold text-slate-900">
+                        <Bike className="h-4 w-4 text-blue-600" />
+                        {booking.motorcycle}
                       </p>
                     </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <p className="text-[11px] text-slate-500 font-semibold mb-1">
-                        Layanan / Pesanan Ban
-                      </p>
-                      <p className="text-sm font-bold text-blue-700 flex items-center gap-1.5">
-                        <Wrench className="w-4 h-4 text-blue-600 shrink-0" />
-                        {item.service}
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">Layanan</p>
+                      <p className="mt-1 flex items-start gap-2 text-sm font-bold text-slate-900">
+                        <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                        {booking.service}
                       </p>
                     </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <p className="text-[11px] text-slate-500 font-semibold mb-1">
-                        Jadwal Kedatangan
-                      </p>
-                      <p className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                        <Clock className="w-4 h-4 text-blue-600 shrink-0" />
-                        {item.date} • {item.time} WIB
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">Jadwal</p>
+                      <p className="mt-1 flex items-center gap-2 text-sm font-bold text-slate-900">
+                        <Clock className="h-4 w-4 text-blue-600" />
+                        {booking.date} • {booking.time} WIB
                       </p>
                     </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <p className="text-[11px] text-slate-500 font-semibold mb-1">
-                        Nama Pemesan &amp; HP
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">Pemesan</p>
+                      <p className="mt-1 text-sm font-bold text-slate-900">
+                        {booking.name}
                       </p>
-                      <p className="text-sm font-bold text-slate-900">
-                        {item.name}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">{item.phone}</p>
+                      <p className="text-xs text-slate-500">{booking.phone}</p>
                     </div>
                   </div>
-
-                  {item.notes && (
-                    <div className="mt-4 p-3 rounded-xl bg-slate-50/70 border border-slate-100 text-xs text-slate-600">
-                      <strong>Catatan Anda:</strong> "{item.notes}"
-                    </div>
+                  {booking.notes && (
+                    <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+                      <strong>Catatan:</strong> {booking.notes}
+                    </p>
                   )}
-
-                  {/* Actions Bar */}
-                  <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs text-slate-500">
-                      {item.status === "Selesai"
-                        ? "🎉 Motor Anda sudah selesai dikerjakan!"
-                        : item.status === "Diproses"
-                        ? "⏳ Sedang dalam penanganan teknisi MotoFix Pro."
-                        : item.status === "Dikonfirmasi"
-                        ? "✅ Jadwal telah disetujui, silakan hadir tepat waktu."
-                        : item.status === "Dibatalkan"
-                        ? "❌ Booking dibatalkan."
-                        : "🕒 Menunggu konfirmasi dari admin bengkel."}
-                    </span>
-
+                  {booking.adminNote && (
+                    <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                      <strong>Catatan admin:</strong> {booking.adminNote}
+                    </p>
+                  )}
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                    <p className="text-xs text-slate-500">
+                      {booking.status === "Selesai"
+                        ? "Servis Anda sudah selesai."
+                        : booking.status === "Dibatalkan"
+                          ? "Booking dibatalkan."
+                          : booking.status === "Menunggu"
+                            ? "Menunggu konfirmasi admin."
+                            : "Booking sedang ditangani tim MotoFix Pro."}
+                    </p>
                     <a
-                      href={`https://wa.me/6281234567890?text=${encodeURIComponent(
-                        `Halo MotoFix Pro, saya ingin menanyakan booking #${item.id} (${item.motorcycle} - ${item.service}).`
-                      )}`}
+                      href={`https://wa.me/6281292517719?text=${encodeURIComponent(`Halo MotoFix Pro, saya ingin menanyakan booking #${booking.id} (${booking.motorcycle} - ${booking.service}).`)}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all"
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      Tanya Bengkel via WhatsApp
+                      <MessageCircle className="h-4 w-4" />
+                      Hubungi Bengkel
                     </a>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

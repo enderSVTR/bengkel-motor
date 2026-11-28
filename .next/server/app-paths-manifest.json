@@ -1,4 +1,7 @@
 {
-  "/admin/dashboard/page": "app/admin/dashboard/page.js",
-  "/page": "app/page.js"
+  "/page": "app/page.js",
+  "/ban/page": "app/ban/page.js",
+  "/pesanan/page": "app/pesanan/page.js",
+  "/ban/[slug]/page": "app/ban/[slug]/page.js",
+  "/login/page": "app/login/page.js"
 }

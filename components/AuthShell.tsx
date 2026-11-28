@@ -4,62 +4,76 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import { hasValidSession, isAdmin } from "@/lib/auth";
+import { getCurrentUser, type UserProfile } from "@/lib/auth";
 
 const publicPaths = ["/login", "/register"];
 const adminAllowedPaths = ["/admin/dashboard", "/admin", "/profil"];
 
-export default function AuthShell({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function AuthShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isChecking, setIsChecking] = useState(true);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const isPublicPath = publicPaths.includes(pathname);
-  const userIsAdmin = isAdmin();
 
   useEffect(() => {
-    if (!isPublicPath && !hasValidSession()) {
-      setIsChecking(false);
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-      return;
-    }
+    let active = true;
 
-    // Role check: Admin is strictly restricted to Dashboard Admin and Profil
-    if (!isPublicPath && hasValidSession() && isAdmin()) {
-      const isAllowedForAdmin = adminAllowedPaths.some((p) =>
-        pathname.startsWith(p)
-      );
-      if (!isAllowedForAdmin) {
-        setIsChecking(false);
-        router.replace("/admin/dashboard");
-        return;
+    async function checkAuth() {
+      setIsChecking(true);
+      try {
+        const profile = await getCurrentUser();
+        if (!active) return;
+        setCurrentUser(profile);
+
+        if (!isPublicPath && !profile) {
+          router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+          return;
+        }
+
+        if (!isPublicPath && profile?.role === "admin") {
+          const isAllowed = adminAllowedPaths.some((path) =>
+            pathname.startsWith(path),
+          );
+          if (!isAllowed) {
+            router.replace("/admin/dashboard");
+            return;
+          }
+        }
+      } catch (error) {
+        console.error("Gagal memeriksa autentikasi:", error);
+        if (active && !isPublicPath) {
+          router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+        }
+      } finally {
+        if (active) setIsChecking(false);
       }
     }
 
-    setIsChecking(false);
+    void checkAuth();
+    return () => {
+      active = false;
+    };
   }, [isPublicPath, pathname, router]);
 
   if (isChecking && !isPublicPath) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <p className="text-sm font-medium text-slate-500">Memeriksa hak akses...</p>
+        <p className="text-sm font-medium text-slate-500">
+          Memeriksa hak akses...
+        </p>
       </div>
     );
   }
 
-  if (isPublicPath) {
-    return <main className="min-h-screen">{children}</main>;
-  }
+  if (isPublicPath) return <main className="min-h-screen">{children}</main>;
 
   return (
     <>
       <Navbar />
       <main>{children}</main>
-      {userIsAdmin ? (
-        <footer className="py-6 bg-slate-900 text-slate-400 text-center text-xs border-t border-slate-800">
+      {currentUser?.role === "admin" ? (
+        <footer className="border-t border-slate-800 bg-slate-900 py-6 text-center text-xs text-slate-400">
           Panel Administrator MotoFix Pro • Terproteksi &amp; Rahasia
         </footer>
       ) : (

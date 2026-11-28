@@ -1,18 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import {
-  CalendarCheck,
-  Phone,
-  MapPin,
-  Clock,
-  Send,
-  CheckCircle2,
-  Sparkles,
   Bike,
+  CalendarCheck,
+  Clock,
+  MapPin,
+  Phone,
+  Send,
+  Sparkles,
 } from "lucide-react";
-import { saveBooking, BookingData } from "@/lib/bookings";
-import { getCurrentUser } from "@/lib/auth";
+import { saveBooking, type BookingData } from "@/lib/bookings";
 
 const services = [
   "Ganti Ban (Pemasangan & Balancing)",
@@ -27,6 +25,19 @@ const services = [
   "Lainnya",
 ];
 
+const timeSlots = [
+  "08:00",
+  "09:00",
+  "10:00",
+  "11:00",
+  "13:00",
+  "14:00",
+  "15:00",
+  "16:00",
+  "17:00",
+  "19:00",
+];
+
 export default function Booking() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -35,53 +46,55 @@ export default function Booking() {
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [notes, setNotes] = useState("");
-  const [submittedBooking, setSubmittedBooking] = useState<BookingData | null>(null);
+  const [submittedBooking, setSubmittedBooking] = useState<BookingData | null>(
+    null,
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [minDate, setMinDate] = useState("");
 
-  // Read URL params in case user arrived from product detail page (e.g. /#kontak?service=ban&item=MICHELIN...)
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const paramService = params.get("service");
-      const paramItem = params.get("item");
-
-      if (paramService === "ban") {
-        setService("Ganti Ban (Pemasangan & Balancing)");
-      } else if (paramService === "oli") {
-        setService("Ganti Oli & Filter Mesin");
-      } else if (paramService === "sparepart") {
-        setService("Pemasangan Sparepart Motor");
-      }
-
-      if (paramItem) {
-        setNotes((prev) =>
-          prev ? prev : `Saya ingin memesan / memasang: ${paramItem}`
-        );
-      }
-    }
+    setMinDate(new Date().toISOString().slice(0, 10));
+    const params = new URLSearchParams(window.location.search);
+    const serviceParam = params.get("service");
+    const itemParam = params.get("item");
+    if (serviceParam === "ban")
+      setService("Ganti Ban (Pemasangan & Balancing)");
+    else if (serviceParam === "oli") setService("Ganti Oli & Filter Mesin");
+    else if (serviceParam === "sparepart")
+      setService("Pemasangan Sparepart Motor");
+    if (itemParam) setNotes(`Saya ingin memesan / memasang: ${itemParam}`);
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name || !phone || !motorcycle || !service || !date || !time) {
-      return;
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setIsSubmitting(true);
+    try {
+      // saveBooking writes the row to Supabase and associates the authenticated
+      // account from its current session (when present).
+      const booking = await saveBooking({
+        name: name.trim(),
+        phone: phone.trim(),
+        motorcycle: motorcycle.trim(),
+        service,
+        date,
+        time,
+        notes: notes.trim(),
+      });
+      setSubmittedBooking(booking);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Booking gagal disimpan. Coba lagi.",
+      );
+    } finally {
+      setIsSubmitting(false);
     }
+  }
 
-    const currentUser = getCurrentUser();
-    const saved = saveBooking({
-      name: name.trim(),
-      phone: phone.trim(),
-      motorcycle: motorcycle.trim(),
-      service,
-      date,
-      time,
-      notes: notes.trim(),
-      username: currentUser?.username,
-    });
-
-    setSubmittedBooking(saved);
-  };
-
-  const handleReset = () => {
+  function handleReset() {
     setSubmittedBooking(null);
     setName("");
     setPhone("");
@@ -90,105 +103,120 @@ export default function Booking() {
     setDate("");
     setTime("");
     setNotes("");
-  };
+    setError("");
+  }
 
   return (
-    <section id="kontak" className="py-20 lg:py-28 bg-slate-50/50">
+    <section id="kontak" className="bg-slate-50/70 py-20 lg:py-28">
       <div className="container-custom">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
-          {/* Left Info */}
-          <div>
-            <span className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-blue-100 text-blue-700 text-sm font-semibold mb-4">
-              <Sparkles className="w-4 h-4 text-blue-600" />
-              Booking Layanan &amp; Ban
-            </span>
-            <h2 className="section-title text-3xl sm:text-4xl font-extrabold text-slate-900 mb-4">
-              Pesan Servis Motor Anda Sekarang
-            </h2>
-            <p className="section-subtitle mb-8 text-slate-600">
-              Isi formulir booking di bawah. Data pemesanan ban dan servis Anda
-              akan langsung tercatat di sistem kami dan teknisi akan segera
-              mengonfirmasi jadwal Anda.
-            </p>
+        <div className="mb-12 text-center">
+          <span className="mb-4 inline-flex items-center gap-2 rounded-full bg-blue-100 px-4 py-1.5 text-sm font-semibold text-blue-700">
+            <Sparkles className="h-4 w-4" />
+            Booking Servis &amp; Ban
+          </span>
+          <h2 className="section-title">Jadwalkan Servis Motor Anda</h2>
+          <p className="section-subtitle">
+            Isi formulir berikut. Data booking tersimpan di sistem agar tim kami
+            dapat segera menindaklanjuti.
+          </p>
+        </div>
 
-            <div className="space-y-6">
-              <div className="flex items-start gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
-                <div className="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
-                  <Phone className="w-6 h-6 text-blue-600" />
-                </div>
+        <div className="grid items-start gap-8 lg:grid-cols-[0.8fr_1.2fr]">
+          <aside className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex gap-4">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-600">
+                  <Phone className="h-5 w-5" />
+                </span>
                 <div>
-                  <h3 className="font-semibold text-slate-900">Telepon &amp; WhatsApp</h3>
-                  <p className="text-slate-600 text-sm">+62 812-3456-7890</p>
-                  <p className="text-xs text-blue-600 font-medium mt-0.5">Respon Cepat via WhatsApp</p>
+                  <h3 className="font-semibold text-slate-900">
+                    Telepon &amp; WhatsApp
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-600">
+                    +62 812-3456-7890
+                  </p>
+                  <p className="mt-1 text-xs text-blue-600">
+                    Respon cepat dari tim bengkel
+                  </p>
                 </div>
               </div>
-
-              <div className="flex items-start gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
-                <div className="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
-                  <MapPin className="w-6 h-6 text-blue-600" />
-                </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex gap-4">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-600">
+                  <MapPin className="h-5 w-5" />
+                </span>
                 <div>
-                  <h3 className="font-semibold text-slate-900">Lokasi Bengkel</h3>
-                  <p className="text-slate-600 text-sm">
+                  <h3 className="font-semibold text-slate-900">
+                    Lokasi Bengkel
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-600">
                     Jl. Raya Motor No. 45, Bandung
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5">Dekat Pusat Kota &amp; Parkir Luas</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Dekat pusat kota &amp; parkir luas
+                  </p>
                 </div>
               </div>
-
-              <div className="flex items-start gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
-                <div className="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
-                  <Clock className="w-6 h-6 text-blue-600" />
-                </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex gap-4">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-600">
+                  <Clock className="h-5 w-5" />
+                </span>
                 <div>
                   <h3 className="font-semibold text-slate-900">
                     Jam Operasional
                   </h3>
-                  <p className="text-slate-600 text-sm">Senin - Sabtu: 08.00 - 20.00 WIB</p>
-                  <p className="text-slate-600 text-sm">Minggu: 09.00 - 17.00 WIB</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Senin–Sabtu: 08.00–20.00 WIB
+                  </p>
+                  <p className="text-sm text-slate-600">
+                    Minggu: 09.00–17.00 WIB
+                  </p>
                 </div>
               </div>
             </div>
-          </div>
+          </aside>
 
-          {/* Right Form */}
-          <div className="card p-8 lg:p-10 bg-white border border-slate-200 shadow-xl">
+          <div className="card border border-slate-200 bg-white p-6 shadow-lg sm:p-8">
             {submittedBooking ? (
-              <div className="text-center py-8">
-                <div className="w-20 h-20 mx-auto mb-6 rounded-full bg-emerald-100 flex items-center justify-center shadow-lg shadow-emerald-600/20">
-                  <CalendarCheck className="w-10 h-10 text-emerald-600" />
+              <div className="py-5 text-center">
+                <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                  <CalendarCheck className="h-8 w-8" />
                 </div>
-                <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200 mb-2">
+                <span className="mb-3 inline-block rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
                   No. Booking: {submittedBooking.id}
                 </span>
-                <h3 className="text-2xl font-bold text-slate-900 mb-2">
-                  Booking Berhasil Dikirim!
+                <h3 className="text-2xl font-bold text-slate-900">
+                  Booking berhasil dikirim!
                 </h3>
-                <p className="text-slate-600 mb-6 text-sm max-w-md mx-auto">
-                  Terima kasih, <strong>{submittedBooking.name}</strong>! Pemesanan
-                  servis <strong>{submittedBooking.service}</strong> untuk motor{" "}
-                  <strong>{submittedBooking.motorcycle}</strong> sudah kami catat
-                  pada tanggal <strong>{submittedBooking.date}</strong> jam{" "}
-                  <strong>{submittedBooking.time}</strong>.
+                <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600">
+                  Terima kasih, <strong>{submittedBooking.name}</strong>.
+                  Permintaan layanan <strong>{submittedBooking.service}</strong>{" "}
+                  untuk <strong>{submittedBooking.motorcycle}</strong> sudah
+                  tersimpan.
                 </p>
-
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-left mb-6 text-xs text-slate-600 space-y-1.5">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Layanan:</span>
-                    <span className="font-semibold text-slate-800">{submittedBooking.service}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Status:</span>
-                    <span className="font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded">
+                <div className="my-6 grid gap-3 rounded-xl bg-slate-50 p-4 text-left text-sm sm:grid-cols-2">
+                  <p>
+                    <span className="text-slate-500">Tanggal:</span>{" "}
+                    <strong>{submittedBooking.date}</strong>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">Jam:</span>{" "}
+                    <strong>{submittedBooking.time} WIB</strong>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">Status:</span>{" "}
+                    <strong className="text-amber-600">
                       {submittedBooking.status}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Waktu Booking:</span>
-                    <span className="text-slate-700">{submittedBooking.createdAt}</span>
-                  </div>
+                    </strong>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">Dibuat:</span>{" "}
+                    <strong>{submittedBooking.createdAt}</strong>
+                  </p>
                 </div>
-
                 <button
                   type="button"
                   onClick={handleReset}
@@ -198,65 +226,56 @@ export default function Booking() {
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Nama Lengkap *
-                    </label>
+              <form onSubmit={handleSubmit} className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="block text-sm font-semibold text-slate-700">
+                    Nama Lengkap *
                     <input
-                      type="text"
                       required
+                      maxLength={100}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Nama Anda"
-                      className="input-field !text-sm"
+                      className="input-field mt-2 !text-sm"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      No. WhatsApp / Telepon *
-                    </label>
+                  </label>
+                  <label className="block text-sm font-semibold text-slate-700">
+                    No. WhatsApp / Telepon *
                     <input
-                      type="tel"
                       required
+                      type="tel"
+                      maxLength={30}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="08123456789"
-                      className="input-field !text-sm"
+                      className="input-field mt-2 !text-sm"
                     />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Merk &amp; Tipe Motor *
                   </label>
-                  <div className="relative">
-                    <Bike className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                </div>
+                <label className="block text-sm font-semibold text-slate-700">
+                  Merk &amp; Tipe Motor *
+                  <span className="relative mt-2 block">
+                    <Bike className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
-                      type="text"
                       required
+                      maxLength={120}
                       value={motorcycle}
                       onChange={(e) => setMotorcycle(e.target.value)}
                       placeholder="Contoh: Honda Vario 125 / Yamaha NMAX"
                       className="input-field pl-10 !text-sm"
                     />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Pilih Layanan / Pesanan *
-                  </label>
+                  </span>
+                </label>
+                <label className="block text-sm font-semibold text-slate-700">
+                  Pilih Layanan / Pesanan *
                   <select
                     required
                     value={service}
                     onChange={(e) => setService(e.target.value)}
-                    className="input-field !text-sm"
+                    className="input-field mt-2 !text-sm"
                   >
                     <option value="" disabled>
-                      Pilih layanan yang Anda butuhkan...
+                      Pilih layanan yang dibutuhkan...
                     </option>
                     {services.map((item) => (
                       <option key={item} value={item}>
@@ -264,68 +283,74 @@ export default function Booking() {
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Tanggal Kedatangan *
-                    </label>
+                </label>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="block text-sm font-semibold text-slate-700">
+                    Tanggal Kedatangan *
                     <input
-                      type="date"
                       required
+                      type="date"
+                      min={minDate}
                       value={date}
                       onChange={(e) => setDate(e.target.value)}
-                      className="input-field !text-sm"
+                      className="input-field mt-2 !text-sm"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Jam Kedatangan *
-                    </label>
+                  </label>
+                  <label className="block text-sm font-semibold text-slate-700">
+                    Jam Kedatangan *
                     <select
                       required
                       value={time}
                       onChange={(e) => setTime(e.target.value)}
-                      className="input-field !text-sm"
+                      className="input-field mt-2 !text-sm"
                     >
                       <option value="" disabled>
                         Pilih jam...
                       </option>
-                      <option value="08:00">08:00 - 09:00 WIB</option>
-                      <option value="09:00">09:00 - 10:00 WIB</option>
-                      <option value="10:00">10:00 - 11:00 WIB</option>
-                      <option value="11:00">11:00 - 12:00 WIB</option>
-                      <option value="13:00">13:00 - 14:00 WIB</option>
-                      <option value="14:00">14:00 - 15:00 WIB</option>
-                      <option value="15:00">15:00 - 16:00 WIB</option>
-                      <option value="16:00">16:00 - 17:00 WIB</option>
-                      <option value="17:00">17:00 - 18:00 WIB</option>
-                      <option value="19:00">19:00 - 20:00 WIB</option>
+                      {timeSlots.map((slot) => (
+                        <option key={slot} value={slot}>
+                          {slot}–
+                          {String(Number(slot.slice(0, 2)) + 1).padStart(
+                            2,
+                            "0",
+                          )}
+                          :00 WIB
+                        </option>
+                      ))}
                     </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Catatan / Detail Ban atau Keluhan (Opsional)
                   </label>
+                </div>
+                <label className="block text-sm font-semibold text-slate-700">
+                  Catatan / Detail Keluhan (Opsional)
                   <textarea
-                    rows={3}
+                    rows={4}
+                    maxLength={1000}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Tuliskan nama ban yang diinginkan atau keluhan khusus motor Anda..."
-                    className="input-field resize-none !text-sm"
+                    placeholder="Tuliskan detail ban atau keluhan motor Anda..."
+                    className="input-field mt-2 resize-y !text-sm"
                   />
-                </div>
-
+                </label>
+                {error && (
+                  <p
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+                  >
+                    Booking belum tersimpan: {error}
+                  </p>
+                )}
                 <button
                   type="submit"
-                  className="btn-primary w-full justify-center !py-3.5 shadow-lg shadow-blue-600/30 font-bold"
+                  disabled={isSubmitting}
+                  className="btn-primary w-full justify-center !py-3.5 font-bold shadow-lg shadow-blue-600/20 disabled:cursor-wait disabled:opacity-60"
                 >
-                  <Send className="w-4 h-4" />
-                  Kirim Booking
+                  <Send className="h-4 w-4" />
+                  {isSubmitting ? "Menyimpan booking..." : "Kirim Booking"}
                 </button>
+                <p className="text-center text-xs text-slate-500">
+                  Booking baru akan berstatus “Menunggu” sampai dikonfirmasi
+                  admin.
+                </p>
               </form>
             )}
           </div>

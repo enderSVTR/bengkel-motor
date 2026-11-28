@@ -1,4 +1,4 @@
-// File: C:\Users\Lenovo\Downloads\Bengkel_motor\app\favicon.ico\route.ts
+// File: C:\motofixpro\Bengkel_motor\app\favicon.ico\route.ts
 import * as entry from '../../../../app/favicon.ico/route.js'
 import type { NextRequest } from 'next/server.js'
 

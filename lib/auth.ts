@@ -1,116 +1,159 @@
-export type StoredUser = {
+import type { User } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase";
+
+export type AccountRole = "user" | "admin";
+export type LoginMode = AccountRole;
+
+export type UserProfile = {
+  id: string;
   username: string;
-  password: string;
-  profileImage?: string;
-  role?: "admin" | "user";
+  profile_image_url: string | null;
+  role: AccountRole;
 };
 
-export const DEFAULT_ADMIN: StoredUser = {
-  username: "Nabil1908",
-  password: "Nabil_angeline",
-  role: "admin",
-};
+type ProfileRow = Omit<UserProfile, "role">;
 
-const USERS_KEY = "motofix_users";
-const SESSION_KEY = "motofix_session";
+/** Registers a regular customer through Supabase Auth.
+ * A database trigger creates the matching row in public.user_profiles.
+ * No role/admin metadata is accepted from the browser.
+ */
+export async function registerUser(
+  email: string,
+  password: string,
+  username: string,
+) {
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim().toLowerCase(),
+    password,
+    options: { data: { username: username.trim() } },
+  });
+  if (error) throw error;
+  return data;
+}
 
-export function getUsers(): StoredUser[] {
-  if (typeof window === "undefined") {
-    return [DEFAULT_ADMIN];
-  }
+/** Authenticates credentials, then verifies membership in the table for the
+ * selected login mode. An admin cannot log in through the user form and vice versa.
+ */
+export async function loginUser(
+  email: string,
+  password: string,
+  mode: LoginMode,
+): Promise<UserProfile> {
+  const { data: authData, error: authError } =
+    await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
 
-  const savedUsers = window.localStorage.getItem(USERS_KEY);
-  let users: StoredUser[] = [];
+  if (authError) throw authError;
+  if (!authData.user) throw new Error("Email atau password tidak valid.");
 
-  if (savedUsers) {
-    try {
-      const parsed: unknown = JSON.parse(savedUsers);
-      users = Array.isArray(parsed) ? (parsed as StoredUser[]) : [];
-    } catch {
-      users = [];
+  try {
+    const table = mode === "admin" ? "admin_profiles" : "user_profiles";
+    const { data: profile, error } = await supabase
+      .from(table)
+      .select("id, username, profile_image_url")
+      .eq("id", authData.user.id)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!profile) {
+      throw new Error(
+        mode === "admin"
+          ? "Akun ini tidak terdaftar sebagai admin."
+          : "Akun ini bukan akun pengguna. Silakan pilih mode login yang sesuai.",
+      );
     }
+
+    return { ...(profile as ProfileRow), role: mode };
+  } catch (error) {
+    // Do not leave a session active when this account is not permitted in the
+    // selected login portal, or when profile verification fails.
+    await supabase.auth.signOut();
+    throw error;
+  }
+}
+
+export async function logoutUser(): Promise<void> {
+  const { error } = await supabase.auth.signOut();
+  if (error) throw error;
+}
+
+/** Reads the view `public.profiles`, which resolves the currently authenticated
+ * Auth account to its user_profiles/admin_profiles row and role.
+ */
+export async function getCurrentUser(): Promise<UserProfile | null> {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) return null;
+  return getProfile(authData.user);
+}
+
+export async function getProfile(user?: User): Promise<UserProfile | null> {
+  let authUser = user;
+  if (!authUser) {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data.user) return null;
+    authUser = data.user;
   }
 
-  // Ensure default admin always exists and is up to date
-  const adminIndex = users.findIndex(
-    (u) => u.username.toLowerCase() === DEFAULT_ADMIN.username.toLowerCase(),
-  );
+  // public.profiles is a read-only union view over the separate profile tables.
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, username, profile_image_url, role")
+    .eq("id", authUser.id)
+    .maybeSingle();
 
-  if (adminIndex === -1) {
-    users = [DEFAULT_ADMIN, ...users];
-    window.localStorage.setItem(USERS_KEY, JSON.stringify(users));
-  } else {
-    if (
-      users[adminIndex].password !== DEFAULT_ADMIN.password ||
-      users[adminIndex].role !== "admin"
-    ) {
-      users[adminIndex].password = DEFAULT_ADMIN.password;
-      users[adminIndex].role = "admin";
-      window.localStorage.setItem(USERS_KEY, JSON.stringify(users));
-    }
-  }
+  if (error) throw error;
+  if (data) return data as UserProfile;
 
-  return users;
+  // The fallback is deliberately always a regular user, never admin.
+  const metadataUsername = authUser.user_metadata?.username;
+  return {
+    id: authUser.id,
+    username:
+      typeof metadataUsername === "string" && metadataUsername.trim()
+        ? metadataUsername.trim()
+        : authUser.email?.split("@")[0] || "Pengguna",
+    profile_image_url: null,
+    role: "user",
+  };
 }
 
-export function saveUser(user: StoredUser) {
-  window.localStorage.setItem(USERS_KEY, JSON.stringify([...getUsers(), user]));
+export async function hasValidSession(): Promise<boolean> {
+  const { data, error } = await supabase.auth.getUser();
+  return !error && Boolean(data.user);
 }
 
-export function updateUserProfileImage(username: string, profileImage: string) {
-  const users = getUsers().map((user) =>
-    user.username.toLowerCase() === username.toLowerCase()
-      ? { ...user, profileImage }
-      : user,
-  );
-
-  window.localStorage.setItem(USERS_KEY, JSON.stringify(users));
+export async function isAdmin(): Promise<boolean> {
+  const profile = await getCurrentUser();
+  return profile?.role === "admin";
 }
 
-export function getCurrentUser() {
-  const username = getSession();
-  return username
-    ? getUsers().find(
-        (user) => user.username.toLowerCase() === username.toLowerCase(),
-      ) || null
-    : null;
-}
+export async function updateUserProfileImage(file: File): Promise<string> {
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) throw new Error("Silakan login kembali.");
 
-export function isAdmin(): boolean {
-  const current = getCurrentUser();
-  return (
-    current?.username.toLowerCase() === DEFAULT_ADMIN.username.toLowerCase() ||
-    current?.role === "admin"
-  );
-}
+  const profile = await getCurrentUser();
+  if (!profile) throw new Error("Profil akun tidak ditemukan.");
 
-export function setSession(username: string) {
-  window.localStorage.setItem(SESSION_KEY, username);
-}
+  const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
+  const path = `${authData.user.id}/avatar.${extension}`;
+  const { error: uploadError } = await supabase.storage
+    .from("avatars")
+    .upload(path, file, {
+      upsert: true,
+      contentType: file.type,
+      cacheControl: "3600",
+    });
+  if (uploadError) throw uploadError;
 
-export function getSession() {
-  return window.localStorage.getItem(SESSION_KEY)?.trim() || null;
-}
+  const { data } = supabase.storage.from("avatars").getPublicUrl(path);
+  const table = profile.role === "admin" ? "admin_profiles" : "user_profiles";
+  const { error: profileError } = await supabase
+    .from(table)
+    .update({ profile_image_url: data.publicUrl })
+    .eq("id", authData.user.id);
+  if (profileError) throw profileError;
 
-export function hasValidSession() {
-  const username = getSession();
-
-  if (!username) {
-    return false;
-  }
-
-  const isRegisteredUser = getUsers().some(
-    (user) => user.username.toLowerCase() === username.toLowerCase(),
-  );
-
-  if (!isRegisteredUser) {
-    clearSession();
-    return false;
-  }
-
-  return true;
-}
-
-export function clearSession() {
-  window.localStorage.removeItem(SESSION_KEY);
+  return data.publicUrl;
 }

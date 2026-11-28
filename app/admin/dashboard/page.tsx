@@ -1,117 +1,189 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ShieldCheck,
+  Bike,
   CalendarCheck,
+  CheckCircle2,
   Clock,
   Phone,
-  Bike,
-  Wrench,
-  Search,
-  CheckCircle2,
-  XCircle,
-  Trash2,
   RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
   TrendingUp,
+  Wrench,
+  XCircle,
 } from "lucide-react";
-import { getCurrentUser, hasValidSession, isAdmin } from "@/lib/auth";
+import { getCurrentUser, type UserProfile } from "@/lib/auth";
 import {
-  getBookings,
-  updateBookingStatus,
   deleteBooking,
-  BookingData,
+  loadBookings,
+  updateBookingStatus,
+  type BookingData,
+  type BookingStatus,
 } from "@/lib/bookings";
+
+const statuses: Array<BookingStatus | "Semua"> = [
+  "Semua",
+  "Menunggu",
+  "Diproses",
+  "Dikonfirmasi",
+  "Selesai",
+  "Dibatalkan",
+];
 
 export default function AdminDashboardPage() {
   const router = useRouter();
-  const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
+  const [admin, setAdmin] = useState<UserProfile | null>(null);
+  const [isChecking, setIsChecking] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [bookings, setBookings] = useState<BookingData[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState<string>("Semua");
-  const [adminName, setAdminName] = useState("");
+  const [selectedStatus, setSelectedStatus] = useState<BookingStatus | "Semua">(
+    "Semua",
+  );
+  const [busyBooking, setBusyBooking] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
+    setError("");
+    try {
+      setBookings(await loadBookings());
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Booking gagal dimuat dari Supabase.",
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!hasValidSession()) {
-      router.replace("/login?next=/admin/dashboard");
-      return;
+    let active = true;
+    async function authorize() {
+      try {
+        const profile = await getCurrentUser();
+        if (!active) return;
+        if (!profile) {
+          router.replace("/login?next=/admin/dashboard");
+          return;
+        }
+        if (profile.role !== "admin") {
+          setAdmin(profile);
+          setIsChecking(false);
+          return;
+        }
+        setAdmin(profile);
+        await refresh();
+      } catch (cause) {
+        if (active)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Gagal memeriksa hak akses.",
+          );
+      } finally {
+        if (active) setIsChecking(false);
+      }
     }
+    void authorize();
+    const handleUpdate = () => {
+      void refresh();
+    };
+    window.addEventListener("motofix_notification_updated", handleUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener("motofix_notification_updated", handleUpdate);
+    };
+  }, [refresh, router]);
 
-    const user = getCurrentUser();
-    const adminCheck = isAdmin();
-
-    if (!adminCheck) {
-      setIsAuthorized(false);
-      return;
+  async function handleStatusChange(id: string, status: BookingStatus) {
+    setBusyBooking(id);
+    setError("");
+    try {
+      await updateBookingStatus(id, status);
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Status booking gagal diperbarui.",
+      );
+    } finally {
+      setBusyBooking(null);
     }
-
-    setIsAuthorized(true);
-    setAdminName(user?.username || "Admin");
-    loadBookings();
-  }, [router]);
-
-  function loadBookings() {
-    setBookings(getBookings());
   }
 
-  function handleStatusChange(id: string, newStatus: BookingData["status"]) {
-    updateBookingStatus(id, newStatus);
-    loadBookings();
-  }
-
-  function handleDelete(id: string) {
-    if (confirm(`Yakin ingin menghapus booking #${id}?`)) {
-      deleteBooking(id);
-      loadBookings();
+  async function handleDelete(id: string) {
+    if (!window.confirm(`Yakin ingin menghapus booking #${id}?`)) return;
+    setBusyBooking(id);
+    setError("");
+    try {
+      await deleteBooking(id);
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Booking gagal dihapus.",
+      );
+    } finally {
+      setBusyBooking(null);
     }
   }
 
-  // Filtered bookings
   const filteredBookings = useMemo(() => {
-    return bookings.filter((b) => {
-      const matchStatus =
-        selectedStatus === "Semua" ? true : b.status === selectedStatus;
-      const query = searchQuery.toLowerCase();
-      const matchQuery =
-        b.name.toLowerCase().includes(query) ||
-        b.phone.includes(query) ||
-        b.motorcycle.toLowerCase().includes(query) ||
-        b.service.toLowerCase().includes(query) ||
-        b.id.toLowerCase().includes(query);
-      return matchStatus && matchQuery;
+    const query = searchQuery.trim().toLowerCase();
+    return bookings.filter((booking) => {
+      const matchesStatus =
+        selectedStatus === "Semua" || booking.status === selectedStatus;
+      const matchesQuery =
+        !query ||
+        [
+          booking.name,
+          booking.phone,
+          booking.motorcycle,
+          booking.service,
+          booking.id,
+        ].some((value) => value.toLowerCase().includes(query));
+      return matchesStatus && matchesQuery;
     });
-  }, [bookings, selectedStatus, searchQuery]);
+  }, [bookings, searchQuery, selectedStatus]);
 
-  // Stats
-  const totalCount = bookings.length;
-  const pendingCount = bookings.filter((b) => b.status === "Menunggu").length;
-  const inProgressCount = bookings.filter(
-    (b) => b.status === "Diproses" || b.status === "Dikonfirmasi"
+  const pending = bookings.filter(
+    (booking) => booking.status === "Menunggu",
   ).length;
-  const completedCount = bookings.filter((b) => b.status === "Selesai").length;
+  const inProgress = bookings.filter(
+    (booking) =>
+      booking.status === "Diproses" || booking.status === "Dikonfirmasi",
+  ).length;
+  const completed = bookings.filter(
+    (booking) => booking.status === "Selesai",
+  ).length;
 
-  if (isAuthorized === null) {
+  if (isChecking)
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <p className="text-sm font-semibold text-slate-500">Memeriksa hak akses admin...</p>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <p className="text-sm font-semibold text-slate-500">
+          Memeriksa akses dan memuat dashboard...
+        </p>
       </div>
     );
-  }
 
-  if (isAuthorized === false) {
+  if (admin?.role !== "admin") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 pt-28">
-        <div className="card max-w-md p-8 text-center bg-white shadow-xl">
-          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-red-100 flex items-center justify-center text-red-600">
-            <XCircle className="w-8 h-8" />
-          </div>
-          <h2 className="text-xl font-bold text-slate-900 mb-2">Akses Ditolak</h2>
-          <p className="text-sm text-slate-600 mb-6">
-            Halaman ini khusus untuk administrator MotoFix Pro. Silakan login menggunakan akun khusus admin.
+      <div className="flex min-h-[70vh] items-center justify-center bg-slate-50 px-4">
+        <div className="card max-w-md p-8 text-center">
+          <XCircle className="mx-auto mb-4 h-12 w-12 text-red-500" />
+          <h1 className="text-xl font-bold text-slate-900">Akses Ditolak</h1>
+          <p className="my-3 text-sm text-slate-600">
+            Dashboard ini hanya tersedia untuk administrator MotoFix Pro.
           </p>
-          <Link href="/login" className="btn-primary w-full justify-center">
+          <Link href="/login" className="btn-primary justify-center">
             Login sebagai Admin
           </Link>
         </div>
@@ -119,256 +191,236 @@ export default function AdminDashboardPage() {
     );
   }
 
+  const stats = [
+    {
+      label: "Total Booking",
+      value: bookings.length,
+      icon: CalendarCheck,
+      tone: "blue",
+    },
+    { label: "Menunggu", value: pending, icon: Clock, tone: "amber" },
+    {
+      label: "Diproses / ACC",
+      value: inProgress,
+      icon: CheckCircle2,
+      tone: "indigo",
+    },
+    { label: "Selesai", value: completed, icon: TrendingUp, tone: "emerald" },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-100/70 pt-28 pb-20 lg:pt-36 lg:pb-28">
+    <main className="min-h-screen bg-slate-100/70 px-4 pb-16 pt-28 lg:pt-36">
       <div className="container-custom">
-        {/* Top Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+        <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 text-white text-xs font-bold shadow-sm">
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                PORTAL ADMINISTRATOR
-              </span>
-              <span className="text-xs font-semibold text-slate-500">
-                Logged in as <strong>{adminName}</strong>
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-slate-900">
-              Dashboard Booking &amp; Pelanggan
+            <span className="inline-flex items-center gap-2 rounded-full bg-slate-900 px-3 py-1 text-xs font-bold text-white">
+              <ShieldCheck className="h-4 w-4 text-amber-400" />
+              PORTAL ADMINISTRATOR
+            </span>
+            <p className="mt-3 text-xs text-slate-500">
+              Login sebagai <strong>{admin.username}</strong>
+            </p>
+            <h1 className="mt-1 text-3xl font-black text-slate-900 sm:text-4xl">
+              Dashboard Booking
             </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Pantau seluruh pesanan ban, servis, dan jadwal kedatangan pelanggan MotoFix Pro secara real-time.
+            <p className="mt-2 text-sm text-slate-600">
+              Kelola permintaan servis dan pantau status seluruh pelanggan.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={isLoading}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-4 w-4 text-blue-600 ${isLoading ? "animate-spin" : ""}`}
+            />
+            {isLoading ? "Memuat..." : "Segarkan Data"}
+          </button>
+        </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={loadBookings}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold shadow-sm hover:bg-slate-50 transition-all"
+        {error && (
+          <p
+            role="alert"
+            className="mb-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          >
+            {error}
+          </p>
+        )}
+
+        <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {stats.map(({ label, value, icon: Icon, tone }) => (
+            <div
+              key={label}
+              className="card flex items-center gap-4 border border-slate-200 bg-white p-5"
             >
-              <RefreshCw className="w-4 h-4 text-blue-600" />
-              Segarkan Data
-            </button>
-          </div>
+              <span
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-${tone}-100 text-${tone}-600`}
+              >
+                <Icon className="h-6 w-6" />
+              </span>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  {label}
+                </p>
+                <p className={`text-2xl font-black text-${tone}-600`}>
+                  {value}
+                </p>
+              </div>
+            </div>
+          ))}
         </div>
 
-        {/* Stats Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <div className="card p-5 bg-white border border-slate-200/90 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-blue-100 flex items-center justify-center shrink-0 text-blue-600">
-              <CalendarCheck className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Total Booking
-              </p>
-              <p className="text-2xl font-black text-slate-900">{totalCount}</p>
-            </div>
-          </div>
-
-          <div className="card p-5 bg-white border border-slate-200/90 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-100 flex items-center justify-center shrink-0 text-amber-600">
-              <Clock className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Menunggu
-              </p>
-              <p className="text-2xl font-black text-amber-600">{pendingCount}</p>
-            </div>
-          </div>
-
-          <div className="card p-5 bg-white border border-slate-200/90 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-100 flex items-center justify-center shrink-0 text-indigo-600">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Diproses / ACC
-              </p>
-              <p className="text-2xl font-black text-indigo-600">{inProgressCount}</p>
-            </div>
-          </div>
-
-          <div className="card p-5 bg-white border border-slate-200/90 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-100 flex items-center justify-center shrink-0 text-emerald-600">
-              <TrendingUp className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Selesai
-              </p>
-              <p className="text-2xl font-black text-emerald-600">{completedCount}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Main Content Area */}
-        <div className="card bg-white border border-slate-200 shadow-sm overflow-hidden">
-          {/* Filters Bar */}
-          <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50/50">
-            {/* Search Input */}
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        <section className="card overflow-hidden border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-col gap-4 border-b border-slate-200 bg-slate-50/70 p-5 xl:flex-row xl:items-center xl:justify-between">
+            <div className="relative w-full max-w-md">
+              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
-                type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama, no. HP, motor, atau no. booking..."
-                className="input-field pl-10 !py-2 !text-xs bg-white"
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Cari nama, telepon, motor, atau kode booking..."
+                className="input-field bg-white pl-10 !py-2.5 !text-sm"
               />
             </div>
-
-            {/* Status Filter Tabs */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {["Semua", "Menunggu", "Diproses", "Dikonfirmasi", "Selesai", "Dibatalkan"].map(
-                (status) => (
-                  <button
-                    key={status}
-                    onClick={() => setSelectedStatus(status)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      selectedStatus === status
-                        ? "bg-slate-900 text-white shadow-sm"
-                        : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
-                    }`}
-                  >
-                    {status}
-                  </button>
-                )
-              )}
+            <div className="flex flex-wrap gap-2">
+              {statuses.map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setSelectedStatus(status)}
+                  className={`rounded-xl px-3 py-2 text-xs font-bold ${selectedStatus === status ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"}`}
+                >
+                  {status}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Bookings List */}
-          {filteredBookings.length === 0 ? (
-            <div className="py-16 text-center">
-              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
-                <CalendarCheck className="w-8 h-8" />
-              </div>
-              <h3 className="text-lg font-bold text-slate-800 mb-1">
-                Tidak Ada Booking Ditemukan
-              </h3>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto mb-4">
-                Belum ada data pesanan booking dengan kriteria pencarian ini.
+          {isLoading && bookings.length === 0 ? (
+            <p className="p-12 text-center text-sm text-slate-500">
+              Memuat booking dari Supabase...
+            </p>
+          ) : filteredBookings.length === 0 ? (
+            <div className="p-12 text-center">
+              <CalendarCheck className="mx-auto mb-3 h-12 w-12 text-slate-300" />
+              <h2 className="font-bold text-slate-800">
+                Tidak ada booking ditemukan
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Belum ada data yang cocok dengan pencarian atau filter ini.
               </p>
-              {searchQuery && (
+              {(searchQuery || selectedStatus !== "Semua") && (
                 <button
+                  type="button"
                   onClick={() => {
                     setSearchQuery("");
                     setSelectedStatus("Semua");
                   }}
-                  className="text-xs font-bold text-blue-600 hover:underline"
+                  className="mt-3 text-sm font-semibold text-blue-600"
                 >
-                  Reset Pencarian
+                  Reset filter
                 </button>
               )}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
               {filteredBookings.map((item) => (
-                <div
+                <article
                   key={item.id}
-                  className="p-5 md:p-6 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+                  className="flex flex-col gap-5 p-5 hover:bg-slate-50/70 lg:flex-row lg:items-center lg:justify-between"
                 >
-                  {/* Left & Middle: Booking Details */}
-                  <div className="space-y-3 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg border border-blue-200">
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-4 flex flex-wrap items-center gap-2">
+                      <span className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-xs font-bold text-blue-700">
                         {item.id}
                       </span>
                       <span
-                        className={`text-xs font-bold px-3 py-1 rounded-full ${
-                          item.status === "Menunggu"
-                            ? "bg-amber-100 text-amber-800 border border-amber-300"
-                            : item.status === "Diproses"
-                            ? "bg-sky-100 text-sky-800 border border-sky-300"
-                            : item.status === "Dikonfirmasi"
-                            ? "bg-indigo-100 text-indigo-800 border border-indigo-300"
-                            : item.status === "Selesai"
-                            ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                            : "bg-red-100 text-red-800 border border-red-300"
-                        }`}
+                        className={`rounded-full border px-3 py-1 text-xs font-bold ${item.status === "Selesai" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : item.status === "Dibatalkan" ? "border-red-200 bg-red-50 text-red-700" : item.status === "Menunggu" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-indigo-200 bg-indigo-50 text-indigo-700"}`}
                       >
-                        ● {item.status}
+                        {item.status}
                       </span>
-                      <span className="text-[11px] text-slate-400">
-                        Masuk: {item.createdAt}
+                      <span className="text-xs text-slate-400">
+                        Dibuat {item.createdAt}
                       </span>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       <div>
-                        <p className="text-[11px] text-slate-500 font-medium">Pelanggan</p>
-                        <p className="font-bold text-slate-900 text-sm">{item.name}</p>
-                        <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
-                          <Phone className="w-3.5 h-3.5 text-slate-400" />
+                        <p className="text-xs font-semibold text-slate-500">
+                          Pelanggan
+                        </p>
+                        <p className="mt-1 font-bold text-slate-900">
+                          {item.name}
+                        </p>
+                        <p className="mt-1 flex items-center gap-1 text-sm text-slate-600">
+                          <Phone className="h-3.5 w-3.5" />
                           {item.phone}
                         </p>
                       </div>
-
                       <div>
-                        <p className="text-[11px] text-slate-500 font-medium">Motor &amp; Jadwal</p>
-                        <p className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-                          <Bike className="w-4 h-4 text-blue-600 shrink-0" />
+                        <p className="text-xs font-semibold text-slate-500">
+                          Motor &amp; jadwal
+                        </p>
+                        <p className="mt-1 flex items-center gap-1.5 font-semibold text-slate-900">
+                          <Bike className="h-4 w-4 text-blue-600" />
                           {item.motorcycle}
                         </p>
-                        <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        <p className="mt-1 flex items-center gap-1 text-sm text-slate-600">
+                          <Clock className="h-3.5 w-3.5" />
                           {item.date} • {item.time} WIB
                         </p>
                       </div>
-
                       <div>
-                        <p className="text-[11px] text-slate-500 font-medium">Layanan / Pesanan Ban</p>
-                        <p className="font-bold text-blue-700 text-sm flex items-center gap-1.5">
-                          <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <p className="text-xs font-semibold text-slate-500">
+                          Layanan
+                        </p>
+                        <p className="mt-1 flex items-start gap-1.5 font-semibold text-blue-700">
+                          <Wrench className="mt-0.5 h-4 w-4 shrink-0" />
                           {item.service}
                         </p>
                         {item.notes && (
-                          <p className="text-xs text-slate-500 italic mt-0.5 line-clamp-2">
-                            &ldquo;{item.notes}&rdquo;
+                          <p className="mt-1 text-xs italic text-slate-500">
+                            “{item.notes}”
                           </p>
                         )}
                       </div>
                     </div>
                   </div>
-
-                  {/* Right: Actions */}
-                  <div className="flex items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-                    {/* Status Dropdown and Delete */}
+                  <div className="flex shrink-0 items-center gap-2 border-t border-slate-100 pt-4 lg:border-0 lg:pt-0">
                     <select
+                      aria-label={`Ubah status booking ${item.id}`}
+                      disabled={busyBooking === item.id}
                       value={item.status}
-                      onChange={(e) =>
-                        handleStatusChange(
+                      onChange={(event) =>
+                        void handleStatusChange(
                           item.id,
-                          e.target.value as BookingData["status"]
+                          event.target.value as BookingStatus,
                         )
                       }
-                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 bg-white hover:border-blue-600 cursor-pointer focus:outline-none shadow-sm"
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700"
                     >
-                      <option value="Menunggu">Ubah: Menunggu</option>
-                      <option value="Diproses">Ubah: Diproses</option>
-                      <option value="Dikonfirmasi">Ubah: Dikonfirmasi</option>
-                      <option value="Selesai">Ubah: Selesai</option>
-                      <option value="Dibatalkan">Ubah: Dibatalkan</option>
+                      <option value="Menunggu">Menunggu</option>
+                      <option value="Diproses">Diproses</option>
+                      <option value="Dikonfirmasi">Dikonfirmasi</option>
+                      <option value="Selesai">Selesai</option>
+                      <option value="Dibatalkan">Dibatalkan</option>
                     </select>
-
                     <button
                       type="button"
-                      onClick={() => handleDelete(item.id)}
-                      className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                      title="Hapus data booking"
+                      aria-label={`Hapus booking ${item.id}`}
+                      disabled={busyBooking === item.id}
+                      onClick={() => void handleDelete(item.id)}
+                      className="rounded-xl p-2.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           )}
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }
