@@ -1,0 +1,103 @@
+classDiagram
+    class AuthUser {
+        +UUID id
+        +string email
+        +json userMetadata
+    }
+
+    class UserProfile {
+        +UUID id
+        +string username
+        +string profileImageUrl
+        +timestamp createdAt
+        +timestamp updatedAt
+        +updateProfileImage(file)
+    }
+
+    class AdminProfile {
+        +UUID id
+        +string username
+        +string profileImageUrl
+        +timestamp createdAt
+        +timestamp updatedAt
+        +manageBookings()
+    }
+
+    class Booking {
+        +UUID id
+        +string bookingCode
+        +UUID userId
+        +string customerName
+        +string phone
+        +string motorcycle
+        +string service
+        +date appointmentDate
+        +time appointmentTime
+        +string notes
+        +string adminNote
+        +BookingStatus status
+        +timestamp createdAt
+        +timestamp updatedAt
+    }
+
+    class BookingStatus {
+        <<enumeration>>
+        Menunggu
+        Diproses
+        Dikonfirmasi
+        Selesai
+        Dibatalkan
+    }
+
+    class Notification {
+        +UUID id
+        +UUID bookingId
+        +UUID userId
+        +string customerName
+        +string title
+        +string message
+        +BookingStatus status
+        +timestamp readAt
+        +timestamp createdAt
+        +markAsRead()
+    }
+
+    class Product {
+        +UUID id
+        +string slug
+        +string category
+        +string name
+        +string brand
+        +numeric price
+        +string imageUrl
+        +json details
+        +json specifications
+        +boolean inStock
+        +timestamp createdAt
+        +timestamp updatedAt
+    }
+
+    class ServiceType {
+        +UUID id
+        +string name
+        +boolean isActive
+        +timestamp createdAt
+    }
+
+    class Testimonial {
+        +UUID id
+        +string customerName
+        +string motorcycle
+        +string content
+        +integer rating
+        +boolean isPublished
+        +timestamp createdAt
+    }
+
+    AuthUser "1" --> "0..1" UserProfile : profile
+    AuthUser "1" --> "0..1" AdminProfile : profile
+    AuthUser "0..1" --> "0..*" Booking : creates
+    Booking "1" --> "0..*" Notification : generates
+    AuthUser "0..1" --> "0..*" Notification : receives
+    Booking --> BookingStatus : status
+    Notification --> BookingStatus : status
